@@ -14,7 +14,7 @@ typedef struct {
 	int bin_x;
 	int bin_y;
 	int bin_idx;
-	int slice;
+	int blank;
 } bin_t;
 
 MP_DEF (bin, bin_t);
@@ -49,8 +49,6 @@ usage (void)
 	fprintf (stderr, "Version: v2.0\n");
 	fprintf (stderr, "Options: -s  STR  sample name (default: stereoseq)\n");
 	fprintf (stderr, "         -o  STR  output directory (default: ./)\n");
-	fprintf (stderr, "         -f       fix coordinate start to 1 (default: not set)\n");
-	fprintf (stderr, "         -S       generate meta data containing slice info (default: not set)\n");
 	fprintf (stderr, "\n");
 }
 
@@ -76,10 +74,8 @@ main (int argc, char * argv[])
 	int pre_gid;
 	int pre_x;
 	int pre_y;
-	int fix_coord;
-	int add_slice;
 	int64_t n_targets;
-	FILE * out;
+	gzFile out;
 	str_t s;
 	str_hash_t * gene_set;
 	gzFile in;
@@ -88,8 +84,6 @@ main (int argc, char * argv[])
 	mp_t(bin) * datas;
 	xh_item_t * xh_ptr;
 
-	fix_coord = 0;
-	add_slice = 0;
 	strcpy (spl_name, "stereoseq");
 	strcpy (out_dir, ".");
 	while ((copt = getopt(argc,argv,"s:o:fS")) != -1) {
@@ -102,10 +96,6 @@ main (int argc, char * argv[])
 				}
 		} else if (copt == 'o')
 			strcpy (out_dir, optarg);
-		else if (copt == 'f')
-			fix_coord = 1;
-		else if (copt == 'S')
-			add_slice = 1;
 	}
 
 	if (optind >= argc)
@@ -147,17 +137,9 @@ main (int argc, char * argv[])
 			break;
 	while (gzgets(in,line,4096)) {
 		ptr = mp_alloc (bin, datas);
-		if (add_slice)
-			sscanf (line, "%s %d %d %d %d", gene, &x, &y, &ptr->cnt, &ptr->slice);
-		else
-			sscanf (line, "%s %d %d %d", gene, &x, &y, &ptr->cnt);
-		if (fix_coord) {
-			ptr->bin_x = (x - xmin) / bin_size + 1;
-			ptr->bin_y = (y - ymin) / bin_size + 1;
-		} else {
-			ptr->bin_x = x / bin_size;
-			ptr->bin_y = y / bin_size;
-		}
+		sscanf (line, "%s %d %d %d", gene, &x, &y, &ptr->cnt);
+		ptr->bin_x = (x - xmin) / bin_size + 1;
+		ptr->bin_y = (y - ymin) / bin_size + 1;
 
 		s.s = gene; s.l = strlen(gene);
 		xh_ptr = str_hash_add3 (gene_set, &s);
@@ -197,8 +179,8 @@ main (int argc, char * argv[])
 	datas->n = n_targets;
 
 	int n_bins = 0;
-	sprintf (file, "%s/barcodes.tsv", out_dir);
-	out = ckopen (file, "w");
+	sprintf (file, "%s/barcodes.tsv.gz", out_dir);
+	out = ckgzopen (file, "w");
 	ptr = mp_at (bin, datas, 0);
 	pre_x = ptr->bin_x;
 	pre_y = ptr->bin_y;
@@ -206,7 +188,7 @@ main (int argc, char * argv[])
 		ptr = mp_at (bin, datas, i);
 		if (ptr->bin_x != pre_x
 		 || ptr->bin_y != pre_y) {
-			fprintf (out, "%s_%d_%d\n", spl_name, pre_x, pre_y);
+			gzprintf (out, "%s_%d_%d\n", spl_name, pre_x, pre_y);
 			pre_x = ptr->bin_x;
 			pre_y = ptr->bin_y;
 			++n_bins;
@@ -214,53 +196,28 @@ main (int argc, char * argv[])
 		ptr->bin_idx = n_bins;
 	}
 	++n_bins;
-	fprintf (out, "%s_%d_%d\n", spl_name, pre_x, pre_y);
-	fclose (out);
+	gzprintf (out, "%s_%d_%d\n", spl_name, pre_x, pre_y);
+	gzclose (out);
 	printf ("number of bins: %d\n", n_bins);
 
-	if (add_slice) {
-		int slice;
-		sprintf (file, "%s/metadata.tsv", out_dir);
-		out = ckopen (file, "w");
-		ptr = mp_at (bin, datas, 0);
-		pre_x = ptr->bin_x;
-		pre_y = ptr->bin_y;
-		slice = ptr->slice;
-		for (i=1; i<n_targets; ++i) {
-			ptr = mp_at (bin, datas, i);
-			if (ptr->bin_x != pre_x
-			 || ptr->bin_y != pre_y) {
-				fprintf (out, "%s_%d_%d\t%d\n", spl_name, pre_x, pre_y, slice);
-				pre_x = ptr->bin_x;
-				pre_y = ptr->bin_y;
-				slice = ptr->slice;
-				++n_bins;
-			}
-			ptr->bin_idx = n_bins;
-		}
-		++n_bins;
-		fprintf (out, "%s_%d_%d\t%d\n", spl_name, pre_x, pre_y, slice);
-		fclose (out);
-	}
-
 	str_t * gs;
-	sprintf (file, "%s/genes.tsv", out_dir);
-	out = ckopen (file, "w");
+	sprintf (file, "%s/features.tsv.gz", out_dir);
+	out = ckgzopen (file, "w");
 	xh_set_key_iter_init (xstr, gene_set);
 	while ((gs=xh_set_key_iter_next(xstr,gene_set)) != NULL)
-		fprintf (out, "%s\n", gs->s);
-	fclose (out);
+		gzprintf (out, "%s\n", gs->s);
+	gzclose (out);
 
-	sprintf (file, "%s/matrix.mtx", out_dir);
-	out = ckopen (file, "w");
-	fprintf (out, "%%%%MatrixMarket matrix coordinate real general\n");
-	fprintf (out, "%%\n");
-	fprintf (out, "%lu %d %ld\n", xh_set_cnt(gene_set), n_bins, n_targets);
+	sprintf (file, "%s/matrix.mtx.gz", out_dir);
+	out = ckgzopen (file, "w");
+	gzprintf (out, "%%%%MatrixMarket matrix coordinate real general\n");
+	gzprintf (out, "%%\n");
+	gzprintf (out, "%lu %d %ld\n", xh_set_cnt(gene_set), n_bins, n_targets);
 	for (i=0; i<n_targets; ++i) {
 		ptr = mp_at (bin, datas, i);
-		fprintf (out, "%d %d %d\n", ptr->gid+1, ptr->bin_idx+1, ptr->cnt);
+		gzprintf (out, "%d %d %d\n", ptr->gid+1, ptr->bin_idx+1, ptr->cnt);
 	}
-	fclose (out);
+	gzclose (out);
 
 	return 0;
 }

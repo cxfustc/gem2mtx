@@ -1,4 +1,4 @@
-CC = gcc -O0 -g
+CC = gcc -O2 -g
 
 OBJ = ./main.o \
       ./utils.o \
@@ -6,9 +6,9 @@ OBJ = ./main.o \
       ./str.o \
       ./hash.o
 
-proj: $(OBJ)
-	$(CC) -o proj $(OBJ) -lz -lm -lpthread
+gem2mtx: $(OBJ)
+	$(CC) -o gem2mtx $(OBJ) -lz -lm -lpthread
 
 .PHONY: clean
 clean:
-	rm -f *.o proj
+	rm -f *.o gem2mtx
